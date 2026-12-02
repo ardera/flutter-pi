@@ -317,8 +317,16 @@ static int compositor_push_fl_layers(struct compositor *compositor, size_t n_fl_
         return ENOMEM;
     }
 
-    compositor_lock(compositor);
-
+    // Queue the backing stores for presentation before taking the compositor lock.
+    //
+    // render_surface_queue_present() calls eglSwapBuffers(), which can block until
+    // the GBM surface has a free buffer again. Buffers are released when a page
+    // flip completes, and page flip events are handled on the platform thread.
+    // If we held the compositor lock here, the platform thread could block on it
+    // (e.g. compositor_set_cursor() on every mouse move) and never process the
+    // page flip, deadlocking the raster thread inside eglSwapBuffers().
+    //
+    // The render surface has its own lock, so this doesn't need the compositor lock.
     for (int i = 0; i < n_fl_layers; i++) {
         const FlutterLayer *fl_layer = fl_layers[i];
         struct fl_layer *layer = fl_layer_composition_peek_layer(composition, i);
@@ -330,7 +338,17 @@ static int compositor_push_fl_layers(struct compositor *compositor, size_t n_fl_
             // Tell the surface that flutter has rendered into this framebuffer / texture / image.
             // It'll also read the did_update field and not update the surface revision in that case.
             render_surface_queue_present(CAST_RENDER_SURFACE(layer->surface), fl_layer->backing_store);
+        }
+    }
 
+    compositor_lock(compositor);
+
+    for (int i = 0; i < n_fl_layers; i++) {
+        const FlutterLayer *fl_layer = fl_layers[i];
+        struct fl_layer *layer = fl_layer_composition_peek_layer(composition, i);
+
+        if (fl_layer->type == kFlutterLayerContentTypeBackingStore) {
+            // layer->surface was set and queued for presentation above.
             layer->props.is_aa_rect = true;
             layer->props.aa_rect = AA_RECT_FROM_COORDS(fl_layer->offset.y, fl_layer->offset.y, fl_layer->size.width, fl_layer->size.height);
             layer->props.quad = get_quad(layer->props.aa_rect);
