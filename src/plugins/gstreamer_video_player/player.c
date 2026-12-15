@@ -911,7 +911,12 @@ static int init(struct gstplayer *player, bool force_sw_decoders) {
 
     gst_base_sink_set_max_lateness(GST_BASE_SINK(sink), 20 * GST_MSECOND);
     gst_base_sink_set_qos_enabled(GST_BASE_SINK(sink), TRUE);
-    gst_base_sink_set_sync(GST_BASE_SINK(sink), TRUE);
+    // A custom pipeline can turn sync off on its sink (`appsink name="sink" sync=false`) to show every
+    // frame as soon as it is decoded, e.g. for a live stream. appsink syncs by default, so pipelines
+    // that don't set it keep syncing.
+    if (player->pipeline_description == NULL) {
+        gst_base_sink_set_sync(GST_BASE_SINK(sink), TRUE);
+    }
     gst_app_sink_set_max_buffers(GST_APP_SINK(sink), 2);
     gst_app_sink_set_emit_signals(GST_APP_SINK(sink), TRUE);
     gst_app_sink_set_drop(GST_APP_SINK(sink), FALSE);
