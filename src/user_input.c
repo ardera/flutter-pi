@@ -23,6 +23,7 @@
 
 #define LIBINPUT_VER(major, minor, patch) ((((major) & 0xFF) << 16) | (((minor) & 0xFF) << 8) | ((patch) & 0xFF))
 #define THIS_LIBINPUT_VER LIBINPUT_VER(LIBINPUT_VERSION_MAJOR, LIBINPUT_VERSION_MINOR, LIBINPUT_VERSION_PATCH)
+#define DEFAULT_TOUCH_SLOTS 10
 
 struct input_device_data {
     struct keyboard_state *keyboard_state;
@@ -48,6 +49,7 @@ struct input_device_data {
      *  
      */
     struct vec2f *positions;
+    int n_touch_slots;
 
     int64_t touch_device_id_offset;
     int64_t stylus_device_id;
@@ -553,6 +555,7 @@ static int on_device_added(struct user_input *input, struct libinput_event *even
     data->has_emitted_pointer_events = false;
     data->tip = false;
     data->positions = NULL;
+    data->n_touch_slots = 0;
 
     libinput_device_set_user_data(device, data);
 
@@ -569,28 +572,29 @@ static int on_device_added(struct user_input *input, struct libinput_event *even
     if (libinput_device_has_capability(device, LIBINPUT_DEVICE_CAP_TOUCH)) {
         // add all touch slots as individual touch devices to flutter
         int n_slots = libinput_device_touch_get_touch_count(device);
-        if (n_slots == -1) {
-            LOG_ERROR("Could not query input device multitouch slot count.\n");
-            goto fail_free_data;
-        } else if (n_slots == 0) {
-            LOG_ERROR("Input devive has unknown number of multitouch slots.\n");
+        if (n_slots <= 0) {
+            if (n_slots == -1) {
+                LOG_ERROR("Could not query input device multitouch slot count, falling back to %d.\n", DEFAULT_TOUCH_SLOTS);
+            } else {
+                LOG_ERROR("Input device has unknown number of multitouch slots, falling back to %d.\n", DEFAULT_TOUCH_SLOTS);
+            }
+            n_slots = DEFAULT_TOUCH_SLOTS;
+        }
+
+        positions = calloc(n_slots, sizeof(*positions));
+        if (positions == NULL) {
             goto fail_free_data;
         }
 
+        data->positions = positions;
         data->touch_device_id_offset = input->next_unused_flutter_device_id;
+        data->n_touch_slots = n_slots;
 
         for (int i = 0; i < n_slots; i++) {
             device_id = input->next_unused_flutter_device_id++;
 
             emit_pointer_event(input, make_touch_add_event(timestamp, VEC2F(0, 0), device_id));
         }
-
-        positions = malloc(n_slots * sizeof(struct vec2f));
-        if (positions == NULL) {
-            goto fail_free_data;
-        }
-
-        data->positions = positions;
     }
 
     if (libinput_device_has_capability(device, LIBINPUT_DEVICE_CAP_KEYBOARD)) {
@@ -614,8 +618,9 @@ static int on_device_added(struct user_input *input, struct libinput_event *even
     return 0;
 
 fail_free_data:
+    libinput_device_set_user_data(device, NULL);
     free(data);
-    return EINVAL;
+    return ENOMEM;
 }
 
 static int on_device_removed(struct user_input *input, struct libinput_event *event, uint64_t timestamp, bool emit_flutter_events) {
@@ -655,7 +660,7 @@ static int on_device_removed(struct user_input *input, struct libinput_event *ev
     if (libinput_device_has_capability(device, LIBINPUT_DEVICE_CAP_TOUCH)) {
         // add all touch slots as individual touch devices to flutter
         if (emit_flutter_events) {
-            for (int i = 0; i < libinput_device_touch_get_touch_count(device); i++) {
+            for (int i = 0; i < data->n_touch_slots; i++) {
                 emit_pointer_event(input, make_touch_remove_event(timestamp, VEC2F(0, 0), data->touch_device_id_offset + i));
             }
         }
@@ -1082,6 +1087,10 @@ static int on_touch_down(struct user_input *input, struct libinput_event *event)
     if (slot == -1) {
         slot = 0;
     }
+    if (slot < 0 || slot >= data->n_touch_slots) {
+        LOG_ERROR("Touch event slot %d is out of bounds (n_slots=%d), ignoring.\n", slot, data->n_touch_slots);
+        return 0;
+    }
 
     device_id = data->touch_device_id_offset + slot;
 
@@ -1124,6 +1133,10 @@ static int on_touch_up(struct user_input *input, struct libinput_event *event) {
     if (slot == -1) {
         slot = 0;
     }
+    if (slot < 0 || slot >= data->n_touch_slots) {
+        LOG_ERROR("Touch event slot %d is out of bounds (n_slots=%d), ignoring.\n", slot, data->n_touch_slots);
+        return 0;
+    }
 
     device_id = data->touch_device_id_offset + slot;
 
@@ -1152,6 +1165,10 @@ static int on_touch_motion(struct user_input *input, struct libinput_event *even
     slot = libinput_event_touch_get_slot(touch_event);
     if (slot == -1) {
         slot = 0;
+    }
+    if (slot < 0 || slot >= data->n_touch_slots) {
+        LOG_ERROR("Touch event slot %d is out of bounds (n_slots=%d), ignoring.\n", slot, data->n_touch_slots);
+        return 0;
     }
 
     device_id = data->touch_device_id_offset + slot;
