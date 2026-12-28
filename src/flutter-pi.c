@@ -1577,6 +1577,24 @@ fail_deinitialize_engine:
     return ok;
 }
 
+static int on_exit_signal(sd_event_source *s, const struct signalfd_siginfo *info, void *userdata) {
+    sigset_t signals;
+
+    ASSERT_NOT_NULL(userdata);
+    (void) s;
+
+    LOG_DEBUG("Got signal %" PRIu32 ", exiting.\n", info->ssi_signo);
+
+    // If shutting down takes too long, a second signal ends the process at once.
+    sigemptyset(&signals);
+    sigaddset(&signals, SIGTERM);
+    sigaddset(&signals, SIGINT);
+    pthread_sigmask(SIG_UNBLOCK, &signals, NULL);
+
+    flutterpi_schedule_exit(userdata);
+    return 0;
+}
+
 void flutterpi_schedule_exit(struct flutterpi *flutterpi) {
     int ok;
 
@@ -2761,6 +2779,17 @@ struct flutterpi *flutterpi_new_from_args(int argc, char **argv) {
     fpi->plugin_registry = plugin_registry;
     fpi->texture_registry = texture_registry;
     fpi->libseat = libseat;
+
+    // Leave the event loop on SIGTERM and SIGINT, so plugins are deinitialized and the engine is shut down.
+    // Both signals are blocked in flutterpi_app_main.
+    ok = sd_event_add_signal(event_loop, NULL, SIGTERM, on_exit_signal, fpi);
+    if (ok >= 0) {
+        ok = sd_event_add_signal(event_loop, NULL, SIGINT, on_exit_signal, fpi);
+    }
+    if (ok < 0) {
+        LOG_ERROR("Could not listen for SIGTERM and SIGINT. sd_event_add_signal: %s\n", strerror(-ok));
+    }
+
     return fpi;
 
 fail_destroy_texture_registry:
@@ -2880,7 +2909,14 @@ void flutterpi_destroy(struct flutterpi *flutterpi) {
 
 int flutterpi_app_main(int argc, char **argv) {
     struct flutterpi *flutterpi;
+    sigset_t signals;
     int ok;
+
+    // Block these before the first thread is started, so all threads inherit it and only the event loop gets them.
+    sigemptyset(&signals);
+    sigaddset(&signals, SIGTERM);
+    sigaddset(&signals, SIGINT);
+    pthread_sigmask(SIG_BLOCK, &signals, NULL);
 
 #ifdef ENABLE_MTRACE
     mtrace();
