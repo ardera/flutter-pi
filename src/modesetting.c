@@ -2969,8 +2969,9 @@ kms_req_commit_locked(struct kms_req *req, bool blocking, kms_scanout_cb_t scano
             }
         }
 
-        if (builder->connector != NULL) {
-            // add the CRTC_ID property if that was explicitly set
+        // Only connect the connector to the CRTC when that changes, or with a new mode. Otherwise every frame has the
+        // connector in its atomic state, and the driver has to check it again each time.
+        if (builder->connector != NULL && (update_mode || builder->connector->committed_state.crtc_id != builder->crtc->id)) {
             drmModeAtomicAddProperty(builder->req, builder->connector->id, builder->connector->ids.crtc_id, builder->crtc->id);
         }
 
@@ -3043,7 +3044,9 @@ kms_req_commit_locked(struct kms_req *req, bool blocking, kms_scanout_cb_t scano
     }
 
     // update struct drm_connector.committed_state
-    builder->connector->committed_state.crtc_id = builder->crtc->id;
+    if (builder->connector != NULL) {
+        builder->connector->committed_state.crtc_id = builder->crtc->id;
+    }
     // builder->connector->committed_state.encoder_id = 0;
 
     drmdev_set_scanout_callback_locked(builder->drmdev, builder->crtc->id, scanout_cb, userdata, destroy_cb);
