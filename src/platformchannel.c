@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <ctype.h>
 #include <errno.h>
+#include <inttypes.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -431,6 +432,19 @@ int platch_write_value_to_buffer_std(struct std_value *value, uint8_t **pbuffer)
 
     return 0;
 }
+
+/// Write a number so that Dart's JSON decoder reads back the same value.
+///
+/// "%g" keeps 6 digits and turns integers from 1000000 on into the exponent form. Dart decodes "2.69025e+08" as a
+/// double, so a field that has to be an int fails to parse, for example the keyCode of an XF86 key.
+static int write_json_number(char *buffer, double value) {
+    // All integers up to 2^53 can be represented exactly in a double.
+    if (value > -9007199254740992.0 && value < 9007199254740992.0 && value == (double) (int64_t) value) {
+        return sprintf(buffer, "%" PRId64, (int64_t) value);
+    }
+    return sprintf(buffer, "%.17g", value);
+}
+
 size_t platch_calc_value_size_json(struct json_value *value) {
     size_t size = 0;
 
@@ -438,7 +452,7 @@ size_t platch_calc_value_size_json(struct json_value *value) {
         case kJsonNull:
         case kJsonTrue: return 4;
         case kJsonFalse: return 5;
-        case kJsonNumber:; char numBuffer[32]; return sprintf(numBuffer, "%g", value->number_value);
+        case kJsonNumber:; char numBuffer[32]; return write_json_number(numBuffer, value->number_value);
         case kJsonString:
             size = 2;
 
@@ -483,7 +497,7 @@ int platch_write_value_to_buffer_json(struct json_value *value, uint8_t **pbuffe
         case kJsonNull: *pbuffer += sprintf((char *) *pbuffer, "null"); break;
         case kJsonTrue: *pbuffer += sprintf((char *) *pbuffer, "true"); break;
         case kJsonFalse: *pbuffer += sprintf((char *) *pbuffer, "false"); break;
-        case kJsonNumber: *pbuffer += sprintf((char *) *pbuffer, "%g", value->number_value); break;
+        case kJsonNumber: *pbuffer += write_json_number((char *) *pbuffer, value->number_value); break;
         case kJsonString:
             *((*pbuffer)++) = '\"';
 

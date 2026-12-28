@@ -1367,6 +1367,34 @@ void test_raw_std_method_call_get_method_dup() {
 void test_raw_std_method_call_get_arg() {
 }
 
+static void assert_json_number(const char *expected, double number) {
+    struct platch_obj object = {
+        .codec = kJSONMessageCodec,
+        .json_value = { .type = kJsonNumber, .number_value = number },
+    };
+    uint8_t *encoded = NULL;
+    size_t size = 0;
+
+    TEST_ASSERT_EQUAL_INT(0, platch_encode(&object, &encoded, &size));
+    TEST_ASSERT_EQUAL_size_t(strlen(expected), size);
+    TEST_ASSERT_EQUAL_MEMORY(expected, encoded, size);
+    free(encoded);
+}
+
+void test_json_numbers() {
+    assert_json_number("0", 0);
+    assert_json_number("-1", -1);
+    assert_json_number("999999", 999999);
+    assert_json_number("1000000", 1000000);
+    // XKB_KEY_XF86Back, the keyCode of a key message
+    assert_json_number("269025062", 0x1008FF26);
+    assert_json_number("4294967295", UINT32_MAX);
+    assert_json_number("9007199254740991", 9007199254740991.0);
+    assert_json_number("1.5", 1.5);
+    assert_json_number("0.10000000000000001", 0.1);
+    assert_json_number("1e+18", 1e18);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -1410,6 +1438,7 @@ int main(void) {
     RUN_TEST(test_raw_std_map_find_str);
     RUN_TEST(test_raw_std_value_check);
     RUN_TEST(test_raw_std_method_call_check);
+    RUN_TEST(test_json_numbers);
     RUN_TEST(test_raw_std_method_call_response_check);
     RUN_TEST(test_raw_std_event_check);
     RUN_TEST(test_raw_std_method_call_get_method);
