@@ -5,6 +5,7 @@
 #define drmModeAtomicCommit test_atomic_commit
 #define drmAuthMagic test_auth_magic
 #define drmHandleEvent test_handle_event
+#define drmModeAtomicAddProperty test_atomic_add_property
 #include "../src/modesetting.c"
 
 static void *submitted;
@@ -12,11 +13,21 @@ static unsigned int submissions;
 static int submit_error;
 static unsigned int releases[10];
 static bool draining;
+static unsigned int connector_updates;
 
 int test_auth_magic(int fd, drm_magic_t magic) {
     (void) fd;
     (void) magic;
     return 0;
+}
+
+int test_atomic_add_property(drmModeAtomicReqPtr req, uint32_t object_id, uint32_t property_id, uint64_t value) {
+    (void) req;
+    (void) value;
+    if (object_id == 2 && property_id == 20) {
+        connector_updates++;
+    }
+    return 1;
 }
 
 int test_atomic_commit(int fd, drmModeAtomicReq *req, uint32_t flags, void *userdata) {
@@ -88,7 +99,7 @@ static void flip(struct drmdev *dev) {
 
 int main(void) {
     struct drm_crtc crtc = { .id = 1, .index = 0 };
-    struct drm_connector connector = {0};
+    struct drm_connector connector = { .id = 2, .ids.crtc_id = 20 };
     struct drm_plane plane = {0};
     struct drmdev dev = {
         .n_refs = REFCOUNT_INIT_1,
@@ -115,6 +126,9 @@ int main(void) {
     flip(&dev);
     assert(releases[0] == 1 && releases[2] == 0);
     assert(!dev.per_crtc_state[0].flip_pending && dev.per_crtc_state[0].queued == NULL);
+
+    // The connector is only part of the first commit, as nothing about it changes after that.
+    assert(connector_updates == 1 && connector.committed_state.crtc_id == crtc.id);
 
     // A failed submission must release its buffers and allow the next frame.
     submit_error = EINVAL;
